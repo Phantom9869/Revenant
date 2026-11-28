@@ -168,3 +168,30 @@ def test_list_json(capsys):
     (row,) = json.loads(capsys.readouterr().out)
     assert row["repo"] == "psf/requests-html" and row["documents"] == 2
     assert row["autopsy"] is True and row["resurrection"] is False
+
+def test_list_skips_an_unreadable_memory(capsys, tmp_path):
+    import json
+    from revenant.config import Patient
+
+    _summoned_with("pallets/click", docs=1)
+    broken = Patient("psf/requests-html").ensure()
+    broken.db.write_bytes(b"this is not a sqlite database")
+    empty = Patient("empty/repo").ensure()
+    empty.db.write_bytes(b"")
+
+    cli.main(["list"])
+    out = capsys.readouterr().out
+    assert "Traceback" not in out
+    assert "pallets/click" in out and "1 documents" in out
+    assert "psf/requests-html" in out and "unreadable memory" in out
+    assert "empty/repo" in out and "unreadable memory" in out
+    # listing must not initialize or repair a broken/empty database
+    assert broken.db.read_bytes() == b"this is not a sqlite database"
+    assert empty.db.read_bytes() == b""
+
+    cli.main(["list", "--json"])
+    rows = {row["repo"]: row for row in json.loads(capsys.readouterr().out)}
+    assert rows["pallets/click"]["documents"] == 1 and rows["pallets/click"]["error"] is None
+    assert rows["psf/requests-html"]["documents"] is None
+    assert rows["psf/requests-html"]["error"] == "unreadable memory"
+

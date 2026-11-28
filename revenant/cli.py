@@ -246,38 +246,51 @@ def cmd_export(args):
     print(f"exported {p.slug} to {dest}: ghost.db ({size:.1f} MB{', no vectors' if args.no_vectors else ''}), {', '.join(copied)}")
 
 
+def _list_row(p):
+    """Return list data for one patient. An unreadable ghost.db is reported, not fatal."""
+    import sqlite3
+    from .memory.store import Memory
+
+    row = {"repo": p.slug, "documents": None, "path": str(p.root),
+           "autopsy": (p.reports / "death_certificate.md").exists(),
+           "resurrection": (p.reports / "resurrection.json").exists(),
+           "error": None}
+    memory = None
+    try:
+        memory = Memory(p.db, readonly=True)
+        row["documents"] = sum(memory.count().values())
+    except (OSError, sqlite3.Error):
+        row["error"] = "unreadable memory"
+    finally:
+        if memory is not None:
+            try:
+                memory.close()
+            except Exception:
+                pass
+    return row
+
+
 def cmd_list(args):
     """Show what has been summoned under REVENANT_HOME, and which rites have been performed on each."""
-    from .memory.store import Memory
     found = config.patients()
     if args.json:
-        rows = []
-        for p in found:
-            m = Memory(p.db)
-            try:
-                rows.append({"repo": p.slug, "documents": sum(m.count().values()), "path": str(p.root),
-                             "autopsy": (p.reports / "death_certificate.md").exists(),
-                             "resurrection": (p.reports / "resurrection.json").exists()})
-            finally:
-                m.close()
-        print(json.dumps(rows, indent=2))
+        print(json.dumps([_list_row(p) for p in found], indent=2))
         return
     if not found:
         print(f"No patients under {config.home()}. Run: revenant summon owner/name")
         return
     width = max(len(p.slug) for p in found)
     for p in found:
-        m = Memory(p.db)
-        try:
-            docs = sum(m.count().values())
-        finally:
-            m.close()
+        row = _list_row(p)
         rites = ["summoned"]
-        if (p.reports / "death_certificate.md").exists():
+        if row["autopsy"]:
             rites.append("autopsy")
-        if (p.reports / "resurrection.json").exists():
+        if row["resurrection"]:
             rites.append("resurrected")
-        print(f"{p.slug:<{width}}  {docs:>6,} documents  {', '.join(rites)}")
+        if row["error"]:
+            print(f"{p.slug:<{width}}  {row['error']}  {', '.join(rites)}")
+        else:
+            print(f"{p.slug:<{width}}  {row['documents']:>6,} documents  {', '.join(rites)}")
 
 
 def cmd_serve(args):

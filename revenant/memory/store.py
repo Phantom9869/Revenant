@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import urllib.parse
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -40,12 +41,16 @@ class Memory:
     every use of it goes through one lock.
     """
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, readonly: bool = False):
         self.path = Path(path)
-        self.db = sqlite3.connect(self.path, check_same_thread=False)
         self.lock = threading.RLock()
-        with self.lock:
-            self.db.executescript(SCHEMA)
+        if readonly:
+            uri = "file:" + urllib.parse.quote(str(self.path.resolve()), safe="/") + "?mode=ro"
+            self.db = sqlite3.connect(uri, uri=True, check_same_thread=False)
+        else:
+            self.db = sqlite3.connect(self.path, check_same_thread=False)
+            with self.lock:
+                self.db.executescript(SCHEMA)
 
     def close(self):
         with self.lock:
